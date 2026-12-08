@@ -1,0 +1,8 @@
+{
+  // Worker name: it becomes part of the public URL, https://learn-mcp-step-01.<your-subdomain>.workers.dev
+  "name": "learn-mcp-step-01",
+  "main": "src/index.ts",
+  // Today's date in UTC when this step was created. No compatibility_flags: Node.js
+  // compatibility is on by default for dates from 2026-08-04, so nodejs_compat is not needed.
+  "compatibility_date": "2026-12-08"
+}
