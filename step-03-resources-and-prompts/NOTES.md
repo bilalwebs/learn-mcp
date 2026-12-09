@@ -10,7 +10,7 @@ https://learn-mcp-step-03.bilalwebs.workers.dev/mcp
 
 - **Still in the spec.** Prompts are part of MCP 2026-07-28 and are not deprecated, but few servers use them. The Step 03 README says MCP's maintainers describe them as having mostly fallen out of use.
 - **Someone has to pick them.** A prompt only does anything when a person finds it in the client and runs it. If nobody knows it exists, it is never used.
-- **Clients show them differently.** Some show prompts as slash commands or menu items, and some barely show them. The README tells us to check how each client shows them, so a prompt cannot be relied on to appear the same way in Claude and in ChatGPT. I have not tested this yet (README prompt 6).
+- **Clients show them differently.** Some show prompts as slash commands or menu items, and some barely show them. The README tells us to check how each client shows them, so a prompt cannot be relied on to appear the same way in Claude and in ChatGPT. I tested this in Claude Web, in ChatGPT as a custom MCP server, and in the MCP Inspector (see "How this step was tested" below). Claude Web showed the tools but did not show the server's resources or prompts in its interface.
 - **A prompt is only a template.** It returns messages and has no side effects. In this server, `summarize_notes` reads no notes itself. Its message tells the model to use `list_notes`, `get_note` and any attached `note://` resources. The real work still happens through the tools.
 - **The arguments are strings only,** so a prompt can carry little structure. Here the `tag` argument is just a topic word the model matches against titles and text.
 
@@ -36,6 +36,24 @@ Skills over MCP is a Beta extension (`io.modelcontextprotocol/skills`). A skill 
 - **They can be private to a company,** because the server knows who is calling (from Step 4).
 
 **Limit:** the extension is still Beta, and client support varies. The Step 10 README says Claude and Claude Code support it in public beta and ChatGPT has partial support. So a skill is not yet guaranteed to work in every client either, and the prompt stays useful in Step 03 to learn the primitive.
+
+## How this step was tested
+
+I tested the server in three places:
+
+- **Claude Web:** the tools work. Claude Web did not show this server's resources or prompts in its interface, so I could not attach a note or run `summarize_notes` there.
+- **ChatGPT, as a custom MCP server:** the tools work. I verified the resources and the prompt in the MCP Inspector instead.
+- **MCP Inspector:** connected to `learn-mcp-step-03` and checked:
+  - the resource template `note://{id}` ("Saved note"), with `resources/templates/list` returning OK;
+  - the prompt `summarize_notes` ("Summarize my notes"), with `prompts/get` returning OK and one `user` message that tells the model to use `list_notes`, `get_note` and any attached `note://` resources;
+  - the tools `create_note`, `list_notes`, `get_note` and `delete_note`, with `tools/list` returning OK.
+
+**Why the MCP Inspector:** client support for resources and prompts varies, and the README says to check with the MCP Inspector when a client does not show them yet. So the Inspector is how I verified the resources and the prompt for this step.
+
+**Screenshots for this step,** both from the MCP Inspector:
+
+- `resource.PNG`: the Resources tab, showing the `note://{id}` template and `resources/templates/list` OK.
+- `prompts.PNG`: the Prompts tab, showing the `summarize_notes` messages and `prompts/get` OK.
 
 ## Tool, resource or prompt? A review of every feature
 
