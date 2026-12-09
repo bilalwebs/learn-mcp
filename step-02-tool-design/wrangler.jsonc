@@ -1,0 +1,17 @@
+{
+  // Worker name: it becomes part of the public URL, https://learn-mcp-step-02.<your-subdomain>.workers.dev
+  "name": "learn-mcp-step-02",
+  "main": "src/index.ts",
+  // Today's date in UTC when this step was created. No compatibility_flags: Node.js
+  // compatibility is on by default for dates from 2026-08-04, so nodejs_compat is not needed.
+  "compatibility_date": "2026-12-09",
+  // The notes live in Workers KV, not in the Worker's memory. The IDs belong to this
+  // step's own namespaces (learn-mcp-step-02-notes and its _preview twin).
+  "kv_namespaces": [
+    {
+      "binding": "NOTES",
+      "id": "7be8a62bf06c473795fa541f3922e79a",
+      "preview_id": "e205f2c1c4004040a957ced89a345dac"
+    }
+  ]
+}
