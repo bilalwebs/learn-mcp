@@ -1,0 +1,47 @@
+{
+  // Worker name: it becomes part of the public URL, https://learn-mcp-step-04.<your-subdomain>.workers.dev
+  "name": "learn-mcp-step-04",
+  "main": "src/index.ts",
+  // Today's date in UTC when this step was created. No compatibility_flags: Node.js
+  // compatibility is on by default for dates from 2026-08-04, so nodejs_compat is not needed.
+  "compatibility_date": "2026-12-09",
+  // The MCP SDK imports "zod/v4" while Better Auth and our code import "zod". Bundled
+  // together, the SDK's schemas ran before Zod had finished loading and the Worker
+  // stopped at startup with "ZodLazy is not a constructor". Pointing "zod/v4" at "zod"
+  // gives the whole bundle one way in to Zod (the fix the Step 04 README names).
+  "alias": {
+    "zod/v4": "zod"
+  },
+  // Public origin of the deployed Worker. Better Auth uses it as its base URL and issuer,
+  // and the MCP resource is this origin plus /mcp. Not a secret. For `npm run dev`,
+  // .dev.vars overrides it with http://localhost:8787.
+  "vars": {
+    "BETTER_AUTH_URL": "https://learn-mcp-step-04.bilalwebs.workers.dev"
+  },
+  // Secrets are never written here. This only names the ones the Worker needs, so
+  // `wrangler types` adds them to Env and `wrangler dev` warns if one is missing.
+  // Local value: .dev.vars. Deployed value: npx wrangler secret put BETTER_AUTH_SECRET
+  "secrets": {
+    "required": ["BETTER_AUTH_SECRET"]
+  },
+  // The notes live in Workers KV, not in the Worker's memory. The IDs belong to this
+  // step's own namespaces (learn-mcp-step-04-notes and its _preview twin), never step 3's.
+  "kv_namespaces": [
+    {
+      "binding": "NOTES",
+      "id": "984b483e77a1420181d970e5a6203667",
+      "preview_id": "d12ebe06a38a4065b89f50eaa0a11632"
+    }
+  ],
+  // Auth data only (users, sessions, OAuth clients, tokens, companies, members).
+  // Notes stay in KV, and business data moves to Neon in step 5.
+  // Inside the Worker, env.DB is this database; its migrations go in migrations/.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "learn-mcp-step-04-auth",
+      "database_id": "5472d994-357f-48c3-9054-12372d6ddadd",
+      "migrations_dir": "migrations"
+    }
+  ]
+}
