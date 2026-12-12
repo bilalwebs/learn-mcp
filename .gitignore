@@ -21,3 +21,5 @@ coverage/
 
 # Hyperdrive request with a database password (docs/cloudflare-cli-with-your-agent.md)
 hyperdrive.json
+# Scratch file from looking up a company id (never part of a step)
+org.txt

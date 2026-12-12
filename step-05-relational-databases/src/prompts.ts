@@ -1,58 +1,48 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { SCHEMA_URI } from "./resources";
 
-// One prompt: "summarize my notes". A prompt is chosen by the user (for example from a
-// slash menu) and only returns messages. It has no side effects and reads no notes
-// itself: the messages tell the model which notes tools and resources to use.
+// One prompt: "explore_sales". A prompt is chosen by the user (for example from a slash
+// menu) and only returns messages. It has no side effects and reads no data itself: the
+// messages tell the model which sales tools and resource to use.
+const FOCUS_VALUES = ["revenue", "customers", "products"] as const;
 
-const TAG_MAX = 30;
+const FOCUS_QUESTIONS: Record<(typeof FOCUS_VALUES)[number], string> = {
+  revenue: "monthly_revenue, revenue_by_category and average_order_value",
+  customers: "best_customers, orders_per_customer and revenue_by_city",
+  products: "top_products, slowest_products and price_changes",
+};
 
 export function registerPrompts(server: McpServer): void {
   server.registerPrompt(
-    "summarize_notes",
+    "explore_sales",
     {
-      title: "Summarize my notes",
+      title: "Explore my sales",
       description:
-        "Asks for a short summary of the saved notes, optionally only the notes about one topic.",
+        "Walks through my company's sales data: explains the database design, then answers a few questions about revenue, customers or products.",
       argsSchema: z.object({
-        tag: z
-          .string({ error: "tag must be text: a topic word such as 'acme'." })
-          .trim()
-          .min(1, "tag cannot be empty. Leave it out to summarize all notes.")
-          .max(TAG_MAX, `tag is too long (maximum ${TAG_MAX} characters). Use one short topic word.`)
-          .regex(/^[^\r\n]+$/, "tag must be a single line. Use one short topic word.")
+        focus: z
+          .enum(FOCUS_VALUES, { error: `focus must be one of: ${FOCUS_VALUES.join(", ")}. Leave it out for an overview.` })
           .optional()
-          .describe(
-            "A topic word, for example 'acme'. Notes have no tags: it is matched against each " +
-              "note's title and text. Leave it out to summarize all notes.",
-          ),
+          .describe("What to look at: revenue, customers or products. Leave it out for a short overview of all three."),
       }),
     },
-    ({ tag }) => {
-      const scope = tag
-        ? `Only include notes about the topic "${tag}". Notes have no tags, so judge by each note's title and text. ` +
-          `If no note is about "${tag}", say so and stop.`
-        : "Include all of the saved notes.";
-
+    ({ focus }) => {
+      const questions = focus
+        ? `Then answer these with answer_business_question: ${FOCUS_QUESTIONS[focus]}.`
+        : "Then answer monthly_revenue, best_customers and top_products with answer_business_question.";
       const text = [
-        tag ? `Please summarize my saved notes about "${tag}".` : "Please summarize my saved notes.",
+        focus ? `Please explore my company's sales data, focusing on ${focus}.` : "Please give me an overview of my company's sales data.",
         "",
-        "How to find the notes:",
-        "- Call the list_notes tool to see the saved notes. If the result says more exist, call it again with the nextCursor.",
-        "- Call the get_note tool with a note's id to read its full text. list_notes shows titles only.",
-        "- If I have attached notes to this chat as note:// resources, read those too.",
+        "How to do it:",
+        `- First read the ${SCHEMA_URI} resource, or call the describe_schema tool, and explain the database design in a few sentences.`,
+        `- ${questions}`,
+        "- Finish with two or three plain sentences on what stands out.",
         "",
-        scope,
-        "If there are no saved notes, say so and stop.",
-        "",
-        "Write the summary like this:",
-        "1. One line per note: its title and created date.",
-        "2. Then two or three sentences on the main themes and any follow-ups the notes mention.",
-        "Use only what the notes say. Do not invent details, and do not change or delete any notes.",
+        "Use only what the tools return. If a tool returns no rows, say so and stop. Do not guess numbers, and do not make up questions the tools cannot answer. These tools only read: nothing is changed.",
       ].join("\n");
-
       return {
-        description: tag ? `Summary of notes about "${tag}"` : "Summary of all saved notes",
+        description: focus ? `Sales overview: ${focus}` : "Sales overview",
         messages: [{ role: "user" as const, content: { type: "text" as const, text } }],
       };
     },

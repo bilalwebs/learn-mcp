@@ -1,4 +1,4 @@
-import path from "node:path";
+﻿import path from "node:path";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
@@ -19,6 +19,12 @@ export default defineConfig(async () => {
     ],
     test: {
       setupFiles: ["./test/apply-migrations.ts"],
+      // Creates, migrates and seeds a throwaway Neon database for the run, and drops it
+      // at the end (see the top of that file).
+      globalSetup: ["./test/global-setup.ts"],
+      // The database tests talk to Neon over the network.
+      testTimeout: 30_000,
+      hookTimeout: 180_000,
     },
   };
 });

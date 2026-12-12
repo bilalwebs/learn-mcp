@@ -25,15 +25,6 @@
   "secrets": {
     "required": ["BETTER_AUTH_SECRET", "DATABASE_URL"]
   },
-  // TEMPORARY: the notes code from step 4 stays until the sales tools replace it, then this
-  // binding is deleted. It has no "id" on purpose, so it never points at step 4's namespace:
-  // `wrangler dev` and the tests use a local simulated KV. Do not deploy this step before the
-  // NOTES binding is removed, because a deploy needs a real namespace.
-  "kv_namespaces": [
-    {
-      "binding": "NOTES"
-    }
-  ],
   // Auth data only (users, sessions, OAuth clients, tokens, companies, members).
   // Business data lives in Neon (DATABASE_URL), not here.
   // Inside the Worker, env.DB is this database; its migrations go in migrations/.

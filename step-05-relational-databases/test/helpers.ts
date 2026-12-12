@@ -1,4 +1,4 @@
-import type { AuthInfo } from "@modelcontextprotocol/server";
+﻿import type { AuthInfo } from "@modelcontextprotocol/server";
 import type { Identity } from "../src/identity";
 import { serveMcp } from "../src/mcp";
 
@@ -8,9 +8,6 @@ import { serveMcp } from "../src/mcp";
 // gate itself through the real Worker.
 export const TEST_IDENTITY: Identity = { userId: "test-user", orgId: "test-org", role: "member" };
 
-// The KV key of a note owned by TEST_IDENTITY, for tests that write KV directly.
-export const testNoteKey = (id: string): string =>
-  `org:${TEST_IDENTITY.orgId}:user:${TEST_IDENTITY.userId}:note:${id}`;
 
 const TEST_AUTH_INFO: AuthInfo = {
   token: "test-token",

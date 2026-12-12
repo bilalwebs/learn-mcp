@@ -1,110 +1,65 @@
-import { env } from "cloudflare:workers";
-import {
-  ProtocolError,
-  ProtocolErrorCode,
-  ResourceNotFoundError,
-  ResourceTemplate,
-  type McpServer,
-} from "@modelcontextprotocol/server";
-import type { Identity } from "./identity";
-import { CorruptNoteError, LIST_LIMIT_MAX, NOTE_ID_PATTERN, getNote, listNotes } from "./notes";
+import type { McpServer } from "@modelcontextprotocol/server";
+import { COMPARISON_IDS, QUESTIONS, QUESTION_IDS } from "./sales-queries";
 
-// Notes as MCP resources. Each saved note is reachable at note://<id>.
+// The sales database design as one MCP resource, sales://schema.
 //
-// Resources are read, not called: the app or user chooses which notes to attach to a
-// chat. Their errors are protocol errors (a JSON-RPC `error`), which is how the
-// MCP spec reports a resource that cannot be read. That is different from the
-// tools in tools.ts, which return `isError` results the model reads and acts on.
-//
-// Like the tools, everything here reads the NOTES binding at call time and keeps
-// nothing at module level.
-
+// Resources are read, not called: the app or user attaches this one to a chat so the
+// model knows the design before it calls a tool. It is the same for every company, so
+// it holds no company data and reads nothing from the database. For a company's own
+// row counts and exact columns, the model calls the describe_schema tool.
+export const SCHEMA_URI = "sales://schema";
 const MARKDOWN = "text/markdown";
 
-export const noteUri = (id: string): string => `note://${id}`;
+export const SCHEMA_DOC = `# Sales database design
 
-// One error for "this URI does not point at a note", whether the id is malformed or
-// simply not there. The message never repeats the raw id.
-function noteNotFound(uri: string): ResourceNotFoundError {
-  return new ResourceNotFoundError(
-    uri,
-    "No saved note matches this URI. Note URIs look like note://3f9a1c7b2d4e. " +
-      "Use resources/list to see the saved notes, or the list_notes tool.",
-  );
-}
+The sales data is in Postgres (Neon), in tables that are in third normal form (3NF): each fact is stored once, in the table about the thing it describes. Every table has an \`org_id\` column, the company that owns the row. It is part of every primary key and every foreign key, and the tools only ever read the signed-in user's company.
 
-// Anything unexpected from KV becomes a clear protocol error. The real error goes to
-// the Worker logs only.
-function storageError(operation: string, err: unknown): ProtocolError {
-  console.error(`${operation} failed:`, err);
-  return new ProtocolError(
-    ProtocolErrorCode.InternalError,
-    "The notes storage did not respond correctly. This is usually temporary: " +
-      "try the same request again in a minute.",
-  );
-}
+## Tables
 
-// `identity` is the verified caller, so the list and reads see only their own notes.
-export function registerNoteResources(server: McpServer, identity: Identity): void {
+| Table | One row per | Key | Points to |
+|---|---|---|---|
+| customers | customer | (org_id, customer_id) | |
+| categories | product category | (org_id, category_id) | |
+| products | product | (org_id, product_id) | categories |
+| orders | order | (org_id, order_id) | customers |
+| order_items | order line | (org_id, order_id, line_no) | orders, products |
+
+\`staging.flat_sales\` is the original spreadsheet: one row per order line with the customer's and product's details repeated on every row. It is kept only for comparison.
+
+## Things worth knowing
+
+- **Revenue** is \`quantity * unit_price\` on \`order_items\`. \`unit_price\` is the price paid at the time of sale. It is a copy on purpose, so a later change to \`products.catalog_price\` does not rewrite old orders.
+- **A customer has one city** and a product one category. In the spreadsheet they were repeated on every row and sometimes disagreed.
+- Keys include \`org_id\`, so no row can point at another company's row.
+
+## Tools
+
+- \`describe_schema\`: the live tables, columns, keys and your company's row counts.
+- \`answer_business_question\`: one of ten named questions, with an optional \`limit\`: ${QUESTION_IDS.map((id) => `\`${id}\``).join(", ")}.
+- \`compare_designs\`: runs a question on the spreadsheet and on the normalized tables and explains the difference: ${COMPARISON_IDS.map((id) => `\`${id}\``).join(", ")}.
+
+All three only read. None accepts SQL.
+
+## The ten questions
+
+${QUESTION_IDS.map((id) => `- \`${id}\`: ${QUESTIONS[id].description}`).join("\n")}
+`;
+
+export function registerSalesResources(server: McpServer): void {
   server.registerResource(
-    "note",
-    new ResourceTemplate("note://{id}", {
-      // resources/list. The SDK's list handler passes no cursor, so this returns one
-      // page: at most LIST_LIMIT_MAX notes. list_notes can page through the rest.
-      list: async () => {
-        try {
-          const page = await listNotes(env.NOTES, identity, { limit: LIST_LIMIT_MAX });
-          return {
-            resources: page.notes.map((note) => ({
-              uri: noteUri(note.id),
-              name: note.title,
-              title: note.title, // otherwise every entry would show the template's "Saved note"
-              description: `Saved note, created ${note.createdAt}`,
-              mimeType: MARKDOWN,
-            })),
-          };
-        } catch (err) {
-          throw storageError("resources/list", err);
-        }
-      },
-    }),
+    "sales-schema",
+    SCHEMA_URI,
     {
-      title: "Saved note",
-      description: "One saved note. Reading it returns the note's title and text as markdown.",
+      title: "Sales database design",
+      description:
+        "How the sales database is organized: its tables and keys, what revenue means, and which tools answer which questions. " +
+        "Read it before asking sales questions.",
       mimeType: MARKDOWN,
-      // Notes can be deleted, and from step 4 they belong to one user: never reuse a read.
-      cacheHint: { ttlMs: 0, cacheScope: "private" },
+      // The same text for everyone and it changes only when the server is deployed.
+      cacheHint: { ttlMs: 300_000, cacheScope: "public" },
     },
-    // resources/read
-    async (uri, variables) => {
-      const id = Array.isArray(variables.id) ? variables.id[0] : variables.id;
-      if (!id || !NOTE_ID_PATTERN.test(id)) throw noteNotFound(uri.href);
-
-      let note;
-      try {
-        note = await getNote(env.NOTES, identity, id);
-      } catch (err) {
-        if (err instanceof CorruptNoteError) {
-          console.error(`resources/read: unreadable note ${err.id}`);
-          throw new ProtocolError(
-            ProtocolErrorCode.InternalError,
-            "This note is stored in a form that cannot be read. " +
-              "It can be removed with the delete_note tool.",
-          );
-        }
-        throw storageError("resources/read", err);
-      }
-      if (!note) throw noteNotFound(uri.href);
-
-      return {
-        contents: [
-          {
-            uri: uri.href,
-            mimeType: MARKDOWN,
-            text: `# ${note.title}\n\n${note.body}`,
-          },
-        ],
-      };
-    },
+    async (uri) => ({
+      contents: [{ uri: uri.href, mimeType: MARKDOWN, text: SCHEMA_DOC }],
+    }),
   );
 }

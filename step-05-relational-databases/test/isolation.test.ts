@@ -1,38 +1,15 @@
-import { env } from "cloudflare:workers";
+﻿import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Identity } from "../src/identity";
 import { callToolAs } from "./helpers";
 
-// Per-user notes and the admin-only tool. Each call runs as a verified identity, the
+// The admin-only tool. Each call runs as a verified identity, the
 // same thing /mcp hands the tools after checking the token and the member table
 // (that part is covered in auth.test.ts and auth-flow.test.ts).
 
 const ORG = "org-acme";
 const admin: Identity = { userId: "user-admin", orgId: ORG, role: "admin" };
 const member: Identity = { userId: "user-member", orgId: ORG, role: "member" };
-
-describe("one user can't read another user's note", () => {
-  it("returns not found to another user in the same company, and hides it from their list", async () => {
-    const created = await callToolAs(admin, "create_note", { title: "Admin only", body: "Private plan." });
-    const id = created.result?.structuredContent.note.id as string;
-
-    // The other user asks for the same id: it builds their own key, so nothing is there.
-    const read = await callToolAs(member, "get_note", { id });
-    expect(read.result?.isError).toBe(true);
-    expect(read.result?.content[0].text).not.toContain("Private plan.");
-
-    const listed = await callToolAs(member, "list_notes", {});
-    expect(listed.result?.structuredContent.notes).toEqual([]);
-
-    // Nor can they delete it.
-    const deleted = await callToolAs(member, "delete_note", { id });
-    expect(deleted.result?.isError).toBe(true);
-
-    // The owner still has it.
-    const own = await callToolAs(admin, "get_note", { id });
-    expect(own.result?.structuredContent.note.body).toBe("Private plan.");
-  });
-});
 
 describe("list_company_members is admin-only", () => {
   // The company and its two members, as Better Auth stores them in D1.
@@ -69,3 +46,4 @@ describe("list_company_members is admin-only", () => {
     ]);
   });
 });
+

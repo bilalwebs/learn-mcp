@@ -1,4 +1,4 @@
-import { env, exports } from "cloudflare:workers";
+﻿import { env, exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { ORG_CLAIM } from "../src/claims";
 
@@ -162,10 +162,11 @@ describe("sign-in flow, end to end", () => {
   });
 
   it("lets the signed-in user reach the tools with that token", async () => {
-    const res = await mcp(token, "tools/call", { name: "create_note", arguments: { title: "Hello", body: "From the flow" } }, "create_note");
+    // list_company_members reads only D1, so this proves the token reaches a tool without needing Neon.
+    const res = await mcp(token, "tools/call", { name: "list_company_members", arguments: {} }, "list_company_members");
     expect(res.status).toBe(200);
-    const reply = (await res.json()) as { result: { structuredContent: { note: { title: string } } } };
-    expect(reply.result.structuredContent.note.title).toBe("Hello");
+    const reply = (await res.json()) as { result: { structuredContent: { count: number } } };
+    expect(reply.result.structuredContent.count).toBe(1);
   });
 
   it("refuses a token whose company claim was edited", async () => {
