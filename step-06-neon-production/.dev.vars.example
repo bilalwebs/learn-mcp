@@ -1,0 +1,22 @@
+# Copy this file to .dev.vars (git-ignored) and fill in real values for local development.
+# Never commit .dev.vars. In production, BETTER_AUTH_SECRET is set by you, in your own terminal, with:
+#   npx cf workers secrets update BETTER_AUTH_SECRET
+# Local origin of `npm run dev`. Overrides the deployed URL in cloudflare.config.ts.
+BETTER_AUTH_URL=http://localhost:8787
+# Long random secret that Better Auth uses to sign and encrypt sessions and cookies.
+# Generate one with: npx auth secret   (or: openssl rand -base64 32)
+BETTER_AUTH_SECRET=replace-with-a-long-random-secret
+# Owner connection string for this step's own Neon branch, named step-06 (created from step-05).
+# Used ONLY by the migration and seed scripts and the tests, never by the deployed Worker,
+# which reaches Neon through Hyperdrive and holds no connection string.
+# Use the pooled host (the one with "-pooler" in it) and sslmode=require.
+# Never use the step-05 branch's string here: step 6 changes the schema, step 5 must stay as graded.
+DATABASE_URL=postgresql://user:password@ep-example-pooler.region.aws.neon.tech/neondb?sslmode=require
+# Local connection string for `npm run dev`, read by the HYPERDRIVE binding. It holds the password.
+# Locally the Worker connects straight to Neon with it; deployed, it uses the Hyperdrive config.
+# Use the CONNECTOR role (not the owner) and the direct host (no "-pooler"), the same as the
+# Hyperdrive config, so local runs behave like the deployed server. Row-level security
+# will apply to it. Point it at your dev branch of step-06 once you have created one.
+# This is the variable name Cloudflare reads for a binding called HYPERDRIVE. Put it here, and if
+# `npm run dev` does not pick it up from .dev.vars, set it in your shell instead.
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgresql://connector:password@ep-example.region.aws.neon.tech/neondb?sslmode=require
