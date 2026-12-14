@@ -40,6 +40,14 @@ export interface TestDbInfo {
   seedDemoAsTarget: RunResult;
   seedBadId: RunResult;
   seedConflict: RunResult;
+  // A login role without BYPASSRLS that has the connector's privileges (it is a member of
+  // connector). The tests that check row-level security connect as it, so the policies really
+  // apply to them. The owner role used elsewhere in the tests has BYPASSRLS on Neon, so it would
+  // see every company whatever the policies say.
+  restrictedUrl: string;
+  // seed.ts run as a role that row-level security applies to, for a company of its own.
+  seedUnderRls: RunResult;
+  seededUnderRlsOrg: string;
 }
 
 declare module "vitest" {
@@ -83,6 +91,42 @@ function runScript(script: string, args: string[], databaseUrl: string): RunResu
   return { exitCode: result.status ?? -1, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
 }
 
+// Run `run` as one company: a transaction with app.tenant_id set for it, the way forTenant does.
+// Row-level security shows the statements inside only that company's rows.
+async function inCompany<T>(url: string, orgId: string, run: (db: pg.Client) => Promise<T>): Promise<T> {
+  return withClient(url, async (db) => {
+    await db.query("BEGIN");
+    try {
+      await db.query("SELECT set_config('app.tenant_id', $1, true)", [orgId]);
+      const result = await run(db);
+      await db.query("COMMIT");
+      return result;
+    } catch (err) {
+      await db.query("ROLLBACK").catch(() => {});
+      throw err;
+    }
+  });
+}
+function urlWithLogin(url: string, user: string, password: string): string {
+  const u = new URL(url);
+  u.username = user;
+  u.password = password;
+  return u.toString();
+}
+const ROLE_PATTERN = /^step06_(matrix|seeder)_[a-z0-9]{6,40}$/;
+const BUSINESS_TABLES = [
+  "public.customers",
+  "public.categories",
+  "public.products",
+  "public.orders",
+  "public.order_items",
+  "staging.flat_sales",
+  "staging.sales_1nf",
+  "staging.customers_2nf",
+  "staging.products_2nf",
+  "staging.orders_2nf",
+  "staging.order_items_2nf",
+];
 async function withClient<T>(url: string, run: (db: pg.Client) => Promise<T>): Promise<T> {
   const client = new pg.Client({ connectionString: url });
   client.on("error", () => {});
@@ -107,8 +151,18 @@ export default async function setup(project: TestProject): Promise<(() => Promis
   const url = urlForDatabase(base, name);
   const orgs = { alpha: "org-alpha", beta: "org-beta", empty: "org-empty", conflict: "org-conflict" };
 
+  const suffix = randomBytes(6).toString("hex");
+  const matrixRole = `step06_matrix_${suffix}`;
+  const seederRole = `step06_seeder_${suffix}`;
+  if (!ROLE_PATTERN.test(matrixRole) || !ROLE_PATTERN.test(seederRole)) throw new Error("generated an unsafe role name");
+
   const drop = async () => {
     await withClient(base, (db) => db.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`));
+    // The test roles own nothing, so they can go once the database does.
+    await withClient(base, async (db) => {
+      await db.query(`DROP ROLE IF EXISTS "${matrixRole}"`);
+      await db.query(`DROP ROLE IF EXISTS "${seederRole}"`);
+    });
   };
 
   await withClient(base, (db) => db.query(`CREATE DATABASE "${name}"`));
@@ -126,7 +180,7 @@ export default async function setup(project: TestProject): Promise<(() => Promis
     );
 
     const seedAlpha = runScript("seed.ts", [orgs.alpha], url);
-    const alphaFlatRowsAfterSeed = await withClient(url, async (db) =>
+    const alphaFlatRowsAfterSeed = await inCompany(url, orgs.alpha, async (db) =>
       (await db.query<{ n: number }>("SELECT count(*)::int AS n FROM staging.flat_sales WHERE org_id = $1", [orgs.alpha])).rows[0]!.n,
     );
     const seedAlphaAgain = runScript("seed.ts", [orgs.alpha], url);
@@ -135,12 +189,32 @@ export default async function setup(project: TestProject): Promise<(() => Promis
     const seedBadId = runScript("seed.ts", ["bad id!"], url);
     const seedConflict = runScript("seed.ts", [orgs.conflict], url);
 
-    await withClient(url, async (db) => {
+    await inCompany(url, orgs.beta, async (db) => {
       // Make company beta recognisable in any result it could leak into, in the final
       // tables and in the spreadsheet table that the seed script also copied.
       await db.query(`UPDATE public.customers SET customer_name = 'Beta Only Ltd' WHERE org_id = $1 AND customer_id = 1`, [orgs.beta]);
       await db.query(`UPDATE staging.flat_sales SET customer_name = 'Beta Only Ltd' WHERE org_id = $1 AND customer_name = 'Amina Khan'`, [orgs.beta]);
     });
+
+    // Two login roles that row-level security applies to (NOBYPASSRLS). Their names are
+    // checked against ROLE_PATTERN above and their passwords are random hex, so putting them
+    // in the statement text is safe (a role name and a password cannot be query parameters).
+    const matrixPassword = randomBytes(16).toString("hex");
+    const seederPassword = randomBytes(16).toString("hex");
+    await withClient(base, async (db) => {
+      await db.query(`CREATE ROLE "${matrixRole}" LOGIN NOBYPASSRLS PASSWORD '${matrixPassword}'`);
+      await db.query(`GRANT connector TO "${matrixRole}"`);
+      await db.query(`CREATE ROLE "${seederRole}" LOGIN NOBYPASSRLS PASSWORD '${seederPassword}'`);
+    });
+    // The seeder can read and insert business rows, as the owner does when it seeds, but unlike
+    // the owner it is subject to row-level security: it proves the seed script sets the company.
+    await withClient(url, async (db) => {
+      await db.query(`GRANT USAGE ON SCHEMA staging TO "${seederRole}"`);
+      await db.query(`GRANT SELECT, INSERT ON ${BUSINESS_TABLES.join(", ")} TO "${seederRole}"`);
+    });
+    const seededUnderRlsOrg = "org-seeded-rls";
+    const seedUnderRls = runScript("seed.ts", [seededUnderRlsOrg], urlWithLogin(url, seederRole, seederPassword));
+    const restrictedUrl = urlWithLogin(url, matrixRole, matrixPassword);
 
     const info: TestDbInfo = {
       url,
@@ -155,6 +229,9 @@ export default async function setup(project: TestProject): Promise<(() => Promis
       seedDemoAsTarget,
       seedBadId,
       seedConflict,
+      restrictedUrl,
+      seedUnderRls,
+      seededUnderRlsOrg,
     };
     project.provide("testDb", info);
   } catch (err) {

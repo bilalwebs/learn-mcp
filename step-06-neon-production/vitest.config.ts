@@ -29,6 +29,9 @@ export default defineConfig(async () => {
       globalSetup: ["./test/global-setup.ts"],
       // The database tests talk to Neon over the network.
       testTimeout: 30_000,
+      // The database tests share one small Neon compute. With every file at once (18 since step 6)
+      // simple statements queue past their 5-second timeout, so run a few files at a time.
+      maxWorkers: 4,
       hookTimeout: 180_000,
     },
   };

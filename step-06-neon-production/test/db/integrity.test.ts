@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { readOnly } from "../../src/sales-queries";
+import { forTenant } from "../../src/db/tenant";
 import { inRolledBackTransaction, pointAtTestDatabase, sql, sqlState, testDb } from "./support";
 
 // Foreign keys, constraints and historical prices, checked on the real tables. Anything
@@ -110,7 +110,7 @@ describe.skipIf(!testDb)("foreign-key integrity", () => {
   it("runs the tools' read-only transactions so that a write is refused by the database itself", async () => {
     // If a query in sales-queries.ts ever contained a write, this is what would stop it.
     await expect(
-      readOnly((db) => db.query("UPDATE public.products SET catalog_price = 0 WHERE org_id = $1", [orgs.alpha])),
+      forTenant({ orgId: orgs.alpha }, (db) => db.query("UPDATE public.products SET catalog_price = 0 WHERE org_id = $1", [orgs.alpha]), { readOnly: true }),
     ).rejects.toMatchObject({ code: "25006" }); // read_only_sql_transaction
   });
 });

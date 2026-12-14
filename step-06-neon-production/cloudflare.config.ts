@@ -23,7 +23,7 @@ export default defineConfig({
 			DB: bindings.d1({
 				name: "learn-mcp-step-06-auth",
 				// MANUAL STEP (later part): replace with the ID of the new D1 database.
-				id: "REPLACE_WITH_NEW_D1_ID_FOR_learn-mcp-step-06-auth",
+				id: "0ea1326e-f6e5-4a45-9b4a-8deaf67306af",
 			}),
 			// Hyperdrive pools connections to the Neon branch `step-06`. The Worker holds no
 			// connection string: it reads env.HYPERDRIVE.connectionString, which points at the pool.

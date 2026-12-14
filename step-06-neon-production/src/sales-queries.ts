@@ -1,5 +1,4 @@
 import type pg from "pg";
-import { withDb } from "./db/client";
 
 // Every SQL statement the sales tools can run is written here, by hand, and nowhere
 // else. A tool picks one by NAME from an enum. The model never sends SQL, a table
@@ -10,10 +9,14 @@ import { withDb } from "./db/client";
 //      and every table in the statement is filtered on it, in the WHERE and in every
 //      JOIN. Values the model chooses (such as a limit) are only ever extra
 //      parameters ($2, ...), never part of the SQL text.
-//   2. Statements run in a READ ONLY transaction with a short timeout (readOnly
-//      below), so even a mistake here could not change data.
+//   2. Statements run only through forTenant (src/db/tenant.ts), which opens a transaction
+//      for the caller's company. The read tools ask for it READ ONLY, so even a mistake
+//      here could not change data. The only writer is create_order (all or nothing).
 //
-// Row-level security makes the database enforce rule 1 itself. That arrives in step 6.
+// Row-level security (migration 0007) makes the database enforce rule 1 itself, as a second
+// guard: a statement that forgot its org_id filter would still see only the caller's rows.
+// test/db/query-check.test.ts checks rule 1 on the statements themselves, because that is the
+// one bug row-level security hides.
 
 export type Cell = string | number | null;
 export type Row = Record<string, Cell>;
@@ -22,22 +25,6 @@ export type Row = Record<string, Cell>;
 export const MAX_ROWS = 50;
 export const LIMIT_DEFAULT = 5;
 export const LIMIT_MAX = 20;
-
-export async function readOnly<T>(run: (db: pg.Client) => Promise<T>): Promise<T> {
-  return withDb(async (db) => {
-    await db.query("BEGIN READ ONLY");
-    try {
-      // A question that takes longer than this is a mistake, not a report.
-      await db.query("SET LOCAL statement_timeout = '5s'");
-      const result = await run(db);
-      await db.query("COMMIT");
-      return result;
-    } catch (err) {
-      await db.query("ROLLBACK").catch(() => {});
-      throw err;
-    }
-  });
-}
 
 // Run one fixed statement with its parameters. Numbers come back as JavaScript numbers
 // because the SQL below casts money and counts (::float8, ::int); dates are formatted
@@ -235,6 +222,148 @@ export const QUESTIONS: Record<QuestionId, Question> = {
       LIMIT $2`,
   },
 };
+
+// ---- create_order: the statements of the one write tool ----
+// $1 is the company in every statement here too. Customer and product ids come from the
+// model but are only ever parameters. The price is never taken from the model: the order
+// lines copy the product's current catalog price in the database itself.
+export const ORDER_MAX_LINES = 20;
+export const ORDER_MAX_QUANTITY = 1000;
+export const ORDER_CUSTOMER_SQL = `
+  SELECT customer_id, customer_name
+  FROM public.customers
+  WHERE org_id = $1 AND customer_id = $2`;
+// Shown to the model when it names a customer that does not exist, so it can retry.
+export const ORDER_CUSTOMER_CHOICES_SQL = `
+  SELECT customer_id, customer_name
+  FROM public.customers
+  WHERE org_id = $1
+  ORDER BY customer_id
+  LIMIT 20`;
+export const ORDER_PRODUCTS_SQL = `
+  SELECT product_id
+  FROM public.products
+  WHERE org_id = $1 AND product_id = ANY($2::int[])`;
+export const ORDER_PRODUCT_CHOICES_SQL = `
+  SELECT product_id, product_name, catalog_price::float8 AS price
+  FROM public.products
+  WHERE org_id = $1
+  ORDER BY product_id
+  LIMIT 20`;
+export const INSERT_ORDER_SQL = `
+  INSERT INTO public.orders (org_id, order_id, customer_id, order_date)
+  VALUES ($1, $2, $3, now() AT TIME ZONE 'UTC')`;
+// $3, $4 and $5 are parallel arrays: line number, product id, quantity. unit_price is
+// copied from the product row in the same statement, as designed in step 5: it is the
+// price paid on that line and must not change when the catalog price does.
+export const INSERT_ORDER_LINES_SQL = `
+  INSERT INTO public.order_items (org_id, order_id, line_no, product_id, quantity, unit_price)
+  SELECT $1, $2, t.line_no, t.product_id, t.quantity, p.catalog_price
+  FROM unnest($3::int[], $4::int[], $5::int[]) AS t(line_no, product_id, quantity)
+  JOIN public.products p ON p.org_id = $1 AND p.product_id = t.product_id`;
+export const ORDER_RESULT_SQL = `
+  SELECT i.line_no, i.product_id, p.product_name, i.quantity,
+         i.unit_price::float8 AS unit_price,
+         round(i.quantity * i.unit_price, 2)::float8 AS line_total
+  FROM public.order_items i
+  JOIN public.products p ON p.org_id = i.org_id AND p.product_id = i.product_id
+  WHERE i.org_id = $1 AND i.order_id = $2
+  ORDER BY i.line_no`;
+
+// ---- get_sales_summary: totals by month, product or customer ----
+// The summary tool does not have SQL of its own. Each way of grouping is one of the
+// named questions above, so there is one definition of "revenue by month" (and of the
+// top products and best customers) however the model asks for it.
+export const SUMMARY_GROUPS = {
+  month: "monthly_revenue",
+  product: "top_products",
+  customer: "best_customers",
+} as const satisfies Record<string, QuestionId>;
+export const SUMMARY_GROUP_IDS = ["month", "product", "customer"] as const;
+export type SummaryGroup = keyof typeof SUMMARY_GROUPS;
+
+// ---- list_orders: filters and cursor pagination ----
+export const ORDERS_PAGE_DEFAULT = 10;
+export const ORDERS_PAGE_MAX = 25;
+
+// The filters, shared by the page and the totals so they always agree. Every value the
+// model chooses is a parameter, never part of the text:
+//   $1 company, $2 from date, $3 to date (inclusive), $4 customer name contains,
+//   $5 product name contains. A NULL parameter means "no filter".
+// Names are matched with strpos on lower-cased text, not LIKE, so a % or _ typed by
+// the model is just a character. The product filter keeps whole orders that have a
+// matching line; it does not cut an order down to that line.
+const ORDER_FILTERS = `
+  o.org_id = $1
+  AND ($2::date IS NULL OR o.order_date >= $2::date)
+  AND ($3::date IS NULL OR o.order_date < $3::date + 1)
+  AND ($4::text IS NULL OR strpos(lower(cu.customer_name), lower($4::text)) > 0)
+  AND ($5::text IS NULL OR EXISTS (
+        SELECT 1
+        FROM public.order_items fi
+        JOIN public.products fp ON fp.org_id = fi.org_id AND fp.product_id = fi.product_id
+        WHERE fi.org_id = o.org_id AND fi.order_id = o.order_id
+          AND strpos(lower(fp.product_name), lower($5::text)) > 0))`;
+
+// One page, newest first. Keyset pagination: $6 and $7 are the (date, id) of the last
+// order of the previous page, and the page starts just after it. Unlike OFFSET, this
+// stays correct and fast when orders are added between pages. $8 is the page size plus
+// one, so the caller can tell whether there is a next page.
+export const LIST_ORDERS_SQL = `
+  SELECT o.order_id,
+         to_char(o.order_date, 'YYYY-MM-DD HH24:MI') AS ordered_at,
+         to_char(o.order_date, 'YYYY-MM-DD"T"HH24:MI:SS.US') AS cursor_ts,
+         cu.customer_name,
+         count(*)::int AS lines,
+         round(sum(i.quantity * i.unit_price), 2)::float8 AS total
+  FROM public.orders o
+  JOIN public.customers cu ON cu.org_id = o.org_id AND cu.customer_id = o.customer_id
+  JOIN public.order_items i ON i.org_id = o.org_id AND i.order_id = o.order_id
+  WHERE ${ORDER_FILTERS}
+    AND ($6::timestamp IS NULL OR (o.order_date, o.order_id) < ($6::timestamp, $7::text))
+  GROUP BY o.org_id, o.order_id, o.order_date, cu.customer_name
+  ORDER BY o.order_date DESC, o.order_id DESC
+  LIMIT $8`;
+
+// How many orders match the filters in all, and their revenue, so the model can say
+// "showing 10 of 37" without paging through everything.
+export const LIST_ORDERS_TOTALS_SQL = `
+  SELECT count(DISTINCT o.order_id)::int AS orders,
+         coalesce(round(sum(i.quantity * i.unit_price), 2), 0)::float8 AS revenue
+  FROM public.orders o
+  JOIN public.customers cu ON cu.org_id = o.org_id AND cu.customer_id = o.customer_id
+  JOIN public.order_items i ON i.org_id = o.org_id AND i.order_id = o.order_id
+  WHERE ${ORDER_FILTERS}`;
+
+// The cursor the model hands back to get the next page. It holds only a position (the
+// date and id of the last order seen), never a company: the company always comes from
+// the verified token, so a cursor cannot be used to read another company's rows.
+// It is opaque to the model, but it is not secret and not signed, so it is checked
+// like any other input.
+export interface OrdersCursor {
+  ts: string;
+  id: string;
+}
+const CURSOR_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}$/;
+export function encodeOrdersCursor(cursor: OrdersCursor): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(cursor));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+// Returns null for anything that is not a cursor this tool produced.
+export function decodeOrdersCursor(text: string): OrdersCursor | null {
+  try {
+    const base64 = text.replace(/-/g, "+").replace(/_/g, "/");
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const { ts, id } = parsed as Record<string, unknown>;
+    if (typeof ts !== "string" || !CURSOR_TS.test(ts)) return null;
+    if (typeof id !== "string" || id.length === 0 || id.length > 128) return null;
+    return { ts, id };
+  } catch {
+    return null;
+  }
+}
 
 // ---- compare_designs: the same question against the flat table and the 3NF tables ----
 

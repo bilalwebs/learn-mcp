@@ -8,7 +8,7 @@ describe.skipIf(!testDb)("migrations on a fresh database", () => {
     pointAtTestDatabase();
   });
 
-  it("applied all six files, in order, on the first run", () => {
+  it("applied all seven files, in order, on the first run", () => {
     const run = testDb!.migrateFirst;
     expect(run.exitCode, run.output).toBe(0);
     const order = [
@@ -18,16 +18,17 @@ describe.skipIf(!testDb)("migrations on a fresh database", () => {
       "Applied 0004_third_normal_form.sql",
       "Applied 0005_connector_role.sql",
       "Applied 0006_connector_grants.sql",
+      "Applied 0007_row_level_security.sql",
     ].map((line) => run.output.indexOf(line));
     expect(order.every((i) => i >= 0), run.output).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(run.output).toContain("Done: 6 migration(s) applied.");
+    expect(run.output).toContain("Done: 7 migration(s) applied.");
   });
 
   it("does nothing on a second run", () => {
     const run = testDb!.migrateSecond;
     expect(run.exitCode, run.output).toBe(0);
-    expect(run.output).toContain("6 already applied");
+    expect(run.output).toContain("7 already applied");
     expect(run.output).toContain("Nothing to run.");
     expect(run.output).not.toContain("Applied 000");
   });
@@ -41,6 +42,7 @@ describe.skipIf(!testDb)("migrations on a fresh database", () => {
       "0004_third_normal_form.sql",
       "0005_connector_role.sql",
       "0006_connector_grants.sql",
+      "0007_row_level_security.sql",
     ]);
     for (const row of rows) expect(row.checksum).toMatch(/^[0-9a-f]{64}$/);
   });

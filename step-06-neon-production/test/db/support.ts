@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import type pg from "pg";
+import pg from "pg";
 import { inject } from "vitest";
 import { withDb } from "../../src/db/client";
 import type { Identity } from "../../src/identity";
@@ -27,6 +27,33 @@ export function pointAtTestDatabase(): TestDbInfo {
   return testDb;
 }
 
+// Point the Worker at the same throwaway database, but as the restricted role (NOBYPASSRLS,
+// the connector's privileges), so row-level security really applies to everything the tools
+// and the tests run. After this, sql() and the tools see only what a company is allowed to
+// see; use adminSql() for fixtures and for looking at the data as the owner.
+export function pointAtTestDatabaseAsRestrictedRole(): TestDbInfo {
+  const info = pointAtTestDatabase();
+  const login = new URL(info.restrictedUrl).username;
+  if (!/^step06_matrix_[a-z0-9]{6,40}$/.test(login)) throw new Error(`Refusing to run as role '${login}'.`);
+  (env as { HYPERDRIVE?: { connectionString: string } }).HYPERDRIVE = { connectionString: info.restrictedUrl };
+  return info;
+}
+// Run SQL as the database owner (which has BYPASSRLS on Neon), straight at the test database,
+// whatever the Worker's HYPERDRIVE binding points at.
+export async function adminSql<T = Record<string, unknown>>(text: string, params: unknown[] = []): Promise<T[]> {
+  if (!testDb) throw new Error("No test database: DATABASE_URL was not set when the run started.");
+  const client = new pg.Client({ connectionString: testDb.url });
+  client.on("error", () => {});
+  await client.connect();
+  try {
+    // With no parameters, the text goes as a simple query, so it may hold several statements
+    // (Postgres runs them as one transaction).
+    const result = params.length > 0 ? await client.query(text, params) : await client.query(text);
+    return (Array.isArray(result) ? result.flatMap((r) => r.rows) : result.rows) as T[];
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
 export const identityFor = (orgId: string): Identity => ({ userId: `user-of-${orgId}`, orgId, role: "member" });
 
 // Run SQL and return the rows, through the same withDb the tools use.

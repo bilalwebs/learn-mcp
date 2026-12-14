@@ -33,6 +33,9 @@ async function asConnector<T>(run: (db: pg.Client) => Promise<T>): Promise<T> {
   return inRolledBackTransaction(async (db) => {
     await db.query(`GRANT ${ROLE} TO CURRENT_USER`);
     await db.query(`SET LOCAL ROLE ${ROLE}`);
+    // Row-level security applies to the connector: with no company set it can write nothing,
+    // so act as the company the write test below uses, the way forTenant does.
+    await db.query("SELECT set_config('app.tenant_id', 'org-connector-test', true)");
     return run(db);
   });
 }
