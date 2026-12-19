@@ -1,0 +1,7 @@
+node_modules/
+.wrangler/
+.dev.vars
+
+# Hyperdrive create request: it holds a database password, so it is never committed.
+hyperdrive.json
+.cloudflare/

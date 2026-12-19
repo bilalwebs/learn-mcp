@@ -1,0 +1,43 @@
+# Copy this file to .dev.vars (git-ignored) and fill in real values for local development.
+# Never commit .dev.vars. In production, BETTER_AUTH_SECRET is set by you, in your own terminal, with:
+#   npx cf workers secrets update BETTER_AUTH_SECRET
+# Local origin of `npm run dev`. Overrides the deployed URL in cloudflare.config.ts.
+BETTER_AUTH_URL=http://localhost:8787
+# Long random secret that Better Auth uses to sign and encrypt sessions and cookies.
+# Generate one with: npx auth secret   (or: openssl rand -base64 32)
+BETTER_AUTH_SECRET=replace-with-a-long-random-secret
+# Origins of the companies' identity providers for single sign-on, comma-separated, each an
+# https:// origin with no path, for example:
+#   SSO_TRUSTED_ORIGINS=https://dev-123456.okta.com,https://login.microsoftonline.com
+# Better Auth trusts them app-wide, so list only identity providers you have checked.
+# Leave empty if no company uses single sign-on. Not a secret.
+SSO_TRUSTED_ORIGINS=
+# Owner connection string for this step's own Neon branch, named step-07 (created from step-06).
+# Used ONLY by the migration and seed scripts and the tests, never by the deployed Worker,
+# which reaches Neon through Hyperdrive and holds no connection string.
+# Use the pooled host (the one with "-pooler" in it) and sslmode=require.
+# Never use the step-06 branch's string here: step 7 changes the schema, step 6 must stay as graded.
+DATABASE_URL=postgresql://user:password@ep-example-pooler.region.aws.neon.tech/neondb?sslmode=require
+# Local connection string for `npm run dev`, read by the HYPERDRIVE binding. It holds the password.
+# Locally the Worker connects straight to Neon with it; deployed, it uses the Hyperdrive config.
+# Use the CONNECTOR role (not the owner) and the direct host (no "-pooler"), the same as the
+# Hyperdrive config, so local runs behave like the deployed server. Row-level security
+# will apply to it. Point it at your dev branch of step-07 once you have created one.
+# This is the variable name Cloudflare reads for a binding called HYPERDRIVE. Put it here, and if
+# `npm run dev` does not pick it up from .dev.vars, set it in your shell instead.
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgresql://connector:password@ep-example.region.aws.neon.tech/neondb?sslmode=require
+# Every enterprise tenant database, for `npm run db:migrate:all` only (never the Worker).
+# Comma-separated owner connection strings, one per dedicated database, for example
+# stockroom_enterprise on the step-07 branch. DATABASE_URL above is always migrated first,
+# so don't repeat it here. Leave empty if there are no enterprise databases.
+TENANT_DATABASE_URLS=postgresql://user:password@ep-example.region.aws.neon.tech/stockroom_enterprise?sslmode=require
+# The same for the HYPERDRIVE_ENTERPRISE binding: the enterprise tier's own database,
+# stockroom_enterprise, on the same branch and host, as the CONNECTOR role.
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_ENTERPRISE=postgresql://connector:password@ep-example.region.aws.neon.tech/stockroom_enterprise?sslmode=require
+# Company settings are cached in Workers KV, through the SETTINGS binding in cloudflare.config.ts.
+# The binding needs no value here: `npm run dev` and the tests use a local KV namespace that the
+# Cloudflare CLI simulates on your machine, and the deployed Worker uses the namespace whose ID is
+# in cloudflare.config.ts (an ID, not a secret). Every key starts with the company, for example
+#   org:<orgId>:settings
+# so two companies never share an entry. Do NOT add a SETTINGS=... line: a variable with the
+# binding's name would clash with the binding.
